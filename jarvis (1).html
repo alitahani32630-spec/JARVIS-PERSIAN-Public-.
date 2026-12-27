@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JARVIS Circle</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:radial-gradient(circle at 50% 25%,#0b3556 0%,#02070f 70%);color:#d6f6ff;font-family:Tahoma,sans-serif}
+.wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center}
+#circle{width:230px;height:230px;border-radius:50%;background:radial-gradient(circle,#e6fdff 0%,#00e5ff 28%,#04536f 58%,#010a12 100%);box-shadow:0 0 45px #00e5ff,0 0 130px #0088ff;display:flex;align-items:center;justify-content:center;font-size:88px;color:#fff;cursor:pointer;user-select:none}
+#circle.on{animation:pl 1s infinite}
+@keyframes pl{50%{transform:scale(1.06)}}
+#status{margin-top:18px;font-size:15px;line-height:2.2;min-height:60px;max-width:440px}
+#hint{font-size:12px;color:#6fa7be;margin-top:10px;line-height:2.1;max-width:440px}
+#panel{display:none;margin-top:14px;width:100%;max-width:440px;background:#041522;border:1px solid #0b4a63;border-radius:12px;padding:10px;text-align:right;font-size:13px}
+#panel input{width:100%;margin:6px 0;padding:10px;border-radius:10px;border:1px solid #00b8d4;background:#020d16;color:#fff;font-family:inherit}
+#doc{font-size:12px;color:#9adfff;white-space:pre-wrap;max-height:110px;overflow-y:auto;line-height:2}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="circle">◉</div>
+<div id="status">من جارویسم. دایره را بزن و بگو: مخاطبین را همگام کن</div>
+<div id="hint">فقط دایره را لمس کن و حرف بزن. نگه‌داشتن ۲ ثانیه‌ای دایره = تنظیمات.<br>برای مخاطبین حتماً باید فایل روی لینک https باز شود، نه از دانلود.</div>
+<div id="panel">
+<div>۱. کلید Gemini اختیاری برای هوش بیشتر:</div>
+<input id="api" placeholder="کلید Gemini">
+<div>۲. افزودن دستی مخاطب:</div>
+<input id="addc" placeholder="مثلاً: علی 09121234567 بعد Enter بزن">
+<div>۳. وارد کردن فایل مخاطبین vcf:</div>
+<input id="vcf" type="file" accept=".vcf,.csv,text/vcard,text/csv">
+<div id="doc"></div>
+</div>
+</div>
+<script>
+var circle=document.getElementById('circle');
+var statusEl=document.getElementById('status');
+var panel=document.getElementById('panel');
+var apiIn=document.getElementById('api');
+var addcIn=document.getElementById('addc');
+var vcfIn=document.getElementById('vcf');
+var docEl=document.getElementById('doc');
+var rec=null,listening=false,dictMode=false;
+var contacts=[];var learns={};var notes=[];var docBuf='';
+try{contacts=JSON.parse(localStorage.getItem('jx_contacts')||'[]');}catch(e){contacts=[];}
+try{learns=JSON.parse(localStorage.getItem('jx_learns')||'{}');}catch(e){learns={};}
+try{notes=JSON.parse(localStorage.getItem('jx_notes')||'[]');}catch(e){notes=[];}
+docBuf=localStorage.getItem('jx_doc')||'';
+apiIn.value=localStorage.getItem('jx_key')||'';
+apiIn.onchange=function(){localStorage.setItem('jx_key',apiIn.value.trim());speak('کلید ذخیره شد.');};
+function save(){try{localStorage.setItem('jx_contacts',JSON.stringify(contacts));localStorage.setItem('jx_learns',JSON.stringify(learns));localStorage.setItem('jx_notes',JSON.stringify(notes));localStorage.setItem('jx_doc',docBuf);}catch(e){}render();}
+function render(){docEl.textContent='مخاطبین ذخیره‌شده: '+contacts.length+' | متن تایپ: '+(docBuf?docBuf.slice(0,60):'(خالی)');}
+render();
+function setS(t){statusEl.textContent=t;}
+function norm(s){return (s||'').replace(/ك/g,'ک').replace(/ي/g,'ی').replace(/ة/g,'ه').replace(/‌/g,' ').replace(/\s+/g,' ').trim();}
+function toEn(s){return (s||'').replace(/[۰-۹]/g,function(d){return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)}).replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)});}
+function speak(t){setS(t);try{speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(t);u.lang='fa-IR';u.rate=1;u.pitch=0.8;speechSynthesis.speak(u);}catch(e){}}
+var pressT=null;
+circle.addEventListener('pointerdown',function(){pressT=setTimeout(function(){panel.style.display=panel.style.display==='block'?'none':'block';if(panel.style.display==='block')speak('تنظیمات باز شد.');},1200);});
+circle.addEventListener('pointerup',function(){if(pressT)clearTimeout(pressT);});
+circle.addEventListener('click',function(){toggle();});
+function toggle(){if(listening){try{rec.stop();}catch(e){}return;}start();}
+function start(){
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){speak('این مرورگر صدا را نمی‌فهمد. با کروم اندروید باز کن.');return;}
+try{
+rec=new SR();rec.lang='fa-IR';rec.interimResults=false;rec.continuous=false;
+rec.onstart=function(){listening=true;circle.classList.add('on');setS('دارم گوش می‌دهم...');};
+rec.onend=function(){listening=false;circle.classList.remove('on');};
+rec.onerror=function(e){listening=false;circle.classList.remove('on');setS('میکروفون قطع شد: '+e.error+'. دوباره دایره را بزن.');speak('دوباره دایره را بزن و بگو.');};
+rec.onresult=function(e){var t=e.results[0][0].transcript;handle(t);};
+rec.start();
+}catch(e){setS('شروع نشد: '+e.message);}
+}
+addcIn.addEventListener('change',function(){addManual(addcIn.value);addcIn.value='';});
+vcfIn.addEventListener('change',function(){
+var f=vcfIn.files[0];if(!f)return;
+var rd=new FileReader();
+rd.onload=function(){
+var txt=rd.result;var c=0;
+txt.split(/BEGIN:VCARD/i).forEach(function(b){
+var fn=(b.match(/FN:(.+)/)||[])[1]||'';
+var tel=(b.match(/TEL[^:]*:(.+)/)||[])[1]||'';
+tel=toEn(tel).replace(/\D/g,'');
+if(tel){contacts.push({name:fn.trim()||'بدون نام',tel:tel});c++;}
+});
+if(!c){txt.split(/\n/).forEach(function(line){var m=toEn(line).match(/(\d[\d\s\-]{7,})/);if(m){contacts.push({name:line.replace(m[1],'').slice(0,30)||'بدون نام',tel:m[1].replace(/\D/g,'')});c++;}});}
+save();speak(c+' مخاطب از فایل وارد شد.');
+};
+rd.readAsText(f);
+});
+function addManual(v){
+v=toEn(norm(v));var m=v.match(/(\d[\d\s\-]{7,})/);
+if(!m){speak('شماره را هم بگو. مثلاً علی 09121234567');return;}
+var num=m[1].replace(/\D/g,'');var name=v.replace(m[1],'').replace(/اضافه کن|مخاطب/g,'').trim()||'بدون نام';
+contacts.push({name:name,tel:num});save();speak('مخاطب '+name+' ذخیره شد.');
+}
+async function syncContacts(){
+if(location.protocol==='file:'){speak('علتش همین است: فایل را مستقیم از دانلود باز کردی. مرورگر در این حالت مخاطبین را نمی‌دهد. فایل را روی یک لینک https بگذار مثل Netlify Drop بعد با کروم باز کن و دوباره بگو مخاطبین را همگام کن.');return;}
+if(!('contacts' in navigator)){speak('این مرورگر دسترسی به مخاطبین ندارد. از کروم جدید اندروید استفاده کن یا فایل vcf مخاطبین را در تنظیمات وارد کن.');panel.style.display='block';return;}
+try{
+var r=await navigator.contacts.select(['name','tel'],{multiple:true});
+var n=0;r.forEach(function(x){if(x.tel&&x.tel.length){var nm=(x.name&&x.name[0])||'بدون نام';x.tel.forEach(function(t){contacts.push({name:nm,tel:String(t).replace(/\D/g,'')});n++;});}});
+save();
+if(n>0)speak(n+' مخاطب ذخیره شد. حالا بگو به کی زنگ بزنم.');
+else speak('چیزی انتخاب نشد. دوباره تلاش کن.');
+}catch(e){speak('دسترسی رد شد. از تنظیمات گوشی به کروم اجازه مخاطبین بده و دوباره دایره را بزن.');}
+}
+function findC(q){q=norm(q);for(var i=0;i<contacts.length;i++){var nm=norm(contacts[i].name);if(nm&& (q.indexOf(nm)>-1||nm.indexOf(q)>-1))return contacts[i];}return null;}
+async function handle(raw){
+var c=norm(raw);var e=toEn(c);
+if(dictMode&&c.indexOf('پایان تایپ')===-1){docBuf+=(docBuf?' ':'')+raw.trim();save();speak('نوشتم. ادامه بده یا بگو پایان تایپ.');return;}
+if(c.indexOf('مخاطب')>-1&&(c.indexOf('همگام')>-1||c.indexOf('وصل')>-1||c.indexOf('همگام کن')>-1)){await syncContacts();return;}
+if(c.indexOf('مخاطب اضافه')>-1||c.indexOf('اضافه کن مخاطب')>-1){addManual(raw);return;}
+if(c.indexOf('مخاطب')>-1&&c.indexOf('کی')>-1||c==='مخاطبین'){speak(contacts.length?('مخاطبین تو: '+contacts.map(function(x){return x.name}).join(' ، ')):('هنوز مخاطبی ندارم. بگو مخاطبین را همگام کن.'));return;}
+if(c.indexOf('زنگ بزن')>-1||c.indexOf('تماس بگیر')>-1){
+var q1=raw.replace(/زنگ بزن به|زنگ بزن|تماس بگیر با|تماس بگیر|به/g,' ').trim();
+var f=findC(q1);var numM=e.match(/09\d{9}/);
+if(f){speak('دارم به '+f.name+' وصل می‌کنم. دکمه تماس را بزن.');setTimeout(function(){location.href='tel:'+f.tel;},1500);return;}
+if(numM){speak('دارم شماره می‌گیرم.');setTimeout(function(){location.href='tel:'+numM[0];},1200);return;}
+speak('این اسم را ندارم. اول بگو مخاطبین را همگام کن یا بگو اضافه کن مخاطب '+q1+' و شماره.');return;}
+if(c.indexOf('پیامک')>-1||c.indexOf('پیام بده')>-1){
+var q2=raw.replace(/پیامک کن به|پیامک به|پیام بده به|پیامک|پیام/g,' ').trim();var f2=null;
+contacts.forEach(function(x){if(q2.indexOf(norm(x.name))>-1)f2=x;});
+if(f2){var body=q2.replace(f2.name,'').trim()||'سلام';speak('پیام برای '+f2.name+' را باز می‌کنم.');setTimeout(function(){location.href='sms:'+f2.tel+'?body='+encodeURIComponent(body);},1200);return;}
+speak('مخاطب پیدا نشد.');return;}
+if(c.indexOf('شروع تایپ')>-1){dictMode=true;speak('تایپ روشن شد. هرچه می‌گی می‌نویسم. پایان با پایان تایپ.');return;}
+if(c.indexOf('پایان تایپ')>-1){dictMode=false;save();speak('تمام شد. متن: '+docBuf);return;}
+if(c.indexOf('یاد بگیر')>-1){
+var p=raw.split(/بگو/);if(p.length>=2){var tr=norm(p[0].replace(/یاد بگیر|وقتی گفتم|اگر گفتم/g,'').trim());var an=p.slice(1).join('بگو').trim();if(tr&&an){learns[tr]=an;save();speak('یاد گرفتم.');return;}}
+speak('بگو: یاد بگیر وقتی گفتم خسته‌ام بگو استراحت کن.');return;}
+for(var k in learns){if(k&&c.indexOf(k)>-1){speak(learns[k]);return;}}
+if(c.indexOf('ساعت')>-1){speak('ساعت '+new Date().toLocaleTimeString('fa-IR')+' است.');return;}
+if(c.indexOf('تاریخ')>-1||c.indexOf('امروز')>-1){speak('امروز '+new Date().toLocaleDateString('fa-IR',{weekday:'long',year:'numeric',month:'long',day:'numeric'})+' است.');return;}
+if(c.indexOf('یادداشت بردار')>-1){var nn=raw.replace(/یادداشت بردار/g,'').trim();notes.push(nn);save();speak('یادداشت شد: '+nn);return;}
+if(c.indexOf('جستجو')>-1||c.indexOf('سرچ')>-1){var qs=raw.replace(/جستجو کن|جستجو|سرچ/g,'').trim();if(qs){speak('جست‌وجو می‌کنم: '+qs);window.open('https://www.google.com/search?q='+encodeURIComponent(qs),'_blank');return;}}
+var key=localStorage.getItem('jx_key')||'';
+if(key){setS('دارم فکر می‌کنم...');try{var rs=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key='+key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:'تو جارویس فارسی هستی. کوتاه جواب بده: '+raw}]}]})});var js=await rs.json();speak(js.candidates[0].content.parts[0].text);return;}catch(err){}}
+speak('گرفتم: '+raw+'. اگر مخاطب می‌خواهی بگو مخاطبین را همگام کن.');
+}
+</script>
+</body>
+</html>
