@@ -1,63 +1,89 @@
 name: Build Android APK
+
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ main, master ]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Detect project type
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect project type and debug
         id: detect
         run: |
-          if [ -f pubspec.yaml ]; then echo "type=flutter" >> $GITHUB_OUTPUT;
-          elif [ -f gradlew ]; then echo "type=native" >> $GITHUB_OUTPUT;
-          elif [ -f android/gradlew ]; then echo "type=native_android" >> $GITHUB_OUTPUT;
-          else echo "type=unknown" >> $GITHUB_OUTPUT; ls -la; fi
-      - name: Setup Flutter
-        if: steps.detect.outputs.type == 'flutter'
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - name: Build Flutter APK
-        if: steps.detect.outputs.type == 'flutter'
-        run: |
-          flutter pub get
-          flutter build apk --debug
+          echo "--- Listing root files ---"
+          ls -la
+          
+          if [ -f "pubspec.yaml" ]; then
+            TYPE="flutter"
+          elif [ -f "gradlew" ]; then
+            TYPE="native"
+          elif [ -f "android/gradlew" ]; then
+            TYPE="native_android"
+          else
+            TYPE="unknown"
+          fi
+          
+          echo "Detected type: $TYPE"
+          echo "type=$TYPE" >> $GITHUB_OUTPUT
+
       - name: Setup Java
         if: steps.detect.outputs.type == 'native' || steps.detect.outputs.type == 'native_android'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-      - name: Build Native APK root
+          cache: 'gradle'
+
+      - name: Build Native APK (Root)
         if: steps.detect.outputs.type == 'native'
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-      - name: Build Native APK android folder
+
+      - name: Build Native APK (android folder)
         if: steps.detect.outputs.type == 'native_android'
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+
+      - name: Setup Flutter
+        if: steps.detect.outputs.type == 'flutter'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build Flutter APK
+        if: steps.detect.outputs.type == 'flutter'
+        run: |
+          flutter pub get
+          flutter build apk --debug
+
+      - name: Upload Native APK (Root)
+        if: steps.detect.outputs.type == 'native'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Native APK (android folder)
+        if: steps.detect.outputs.type == 'native_android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
       - name: Upload Flutter APK
         if: steps.detect.outputs.type == 'flutter'
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
+          name: app-debug
           path: build/app/outputs/flutter-apk/app-debug.apk
-      - name: Upload Native APK
-        if: steps.detect.outputs.type == 'native'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-      - name: Upload Native APK android folder
-        if: steps.detect.outputs.type == 'native_android'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
