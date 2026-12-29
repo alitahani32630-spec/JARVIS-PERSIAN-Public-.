@@ -12,78 +12,133 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Detect project type and debug
-        id: detect
-        run: |
-          echo "--- Listing root files ---"
-          ls -la
-          
-          if [ -f "pubspec.yaml" ]; then
-            TYPE="flutter"
-          elif [ -f "gradlew" ]; then
-            TYPE="native"
-          elif [ -f "android/gradlew" ]; then
-            TYPE="native_android"
-          else
-            TYPE="unknown"
-          fi
-          
-          echo "Detected type: $TYPE"
-          echo "type=$TYPE" >> $GITHUB_OUTPUT
-
-      - name: Setup Java
-        if: steps.detect.outputs.type == 'native' || steps.detect.outputs.type == 'native_android'
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: 'gradle'
 
-      - name: Build Native APK (Root)
-        if: steps.detect.outputs.type == 'native'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Prepare Project Structure Automatically
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          echo "--- Checking files ---"
+          ls -la
+          
+          mkdir -p work
+          
+          # اگر فایل زیپ شامل پروژه کامل بود، باز کن
+          if [ -f "jarvis-android-source.zip" ]; then
+            echo "--- Unzipping source zip ---"
+            unzip -q jarvis-android-source.zip -d work || true
+          fi
 
-      - name: Build Native APK (android folder)
-        if: steps.detect.outputs.type == 'native_android'
-        working-directory: android
+          # بررسی اینکه آیا ساختار app وجود دارد یا باید بسازیم
+          if [ ! -d "work/app" ]; then
+            echo "--- Building standard folder structure from loose files ---"
+            rm -rf work/*
+            
+            # پیدا کردن نام پکیج از مانیفست یا کد کاتلین
+            PKG=$(grep -oP 'package="\K[^"]+' AndroidManifest.xml 2>/dev/null | head -n1 || true)
+            if [ -z "$PKG" ]; then
+              PKG=$(grep -oP '^package\s+\K[a-zA-Z0-9_.]+' MainActivity.kt 2>/dev/null | head -n1 || true)
+            fi
+            if [ -z "$PKG" ]; then
+              PKG="com.example.jarvis"
+            fi
+            echo "Detected package: $PKG"
+
+            PKG_PATH=$(echo "$PKG" | tr '.' '/')
+            mkdir -p "work/app/src/main/java/$PKG_PATH"
+            mkdir -p "work/app/src/main/res/values"
+
+            cp MainActivity.kt "work/app/src/main/java/$PKG_PATH/MainActivity.kt"
+            cp AndroidManifest.xml "work/app/src/main/AndroidManifest.xml"
+            cp strings.xml "work/app/src/main/res/values/strings.xml"
+            [ -f "gradle.properties" ] && cp gradle.properties work/gradle.properties
+
+            # ساخت فایل settings.gradle.kts
+            cat << 'EOF' > work/settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Jarvis"
+          include(":app")
+          EOF
+
+            # ساخت فایل build.gradle.kts ریشه
+            cat << 'EOF' > work/build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.2.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.22" apply false
+          }
+          EOF
+
+            # اگر build.gradle.kts قبلی مربوط به ماژول app بود
+            if grep -q "android {" build.gradle.kts 2>/dev/null; then
+              cp build.gradle.kts work/app/build.gradle.kts
+            else
+              cat << EOF > work/app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "$PKG"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "$PKG"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.12.0")
+              implementation("androidx.appcompat:appcompat:1.6.1")
+              implementation("com.google.android.material:material:1.11.0")
+          }
+          EOF
+            fi
+          fi
+
+      - name: Build APK with Gradle
+        working-directory: work
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Setup Flutter
-        if: steps.detect.outputs.type == 'flutter'
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-
-      - name: Build Flutter APK
-        if: steps.detect.outputs.type == 'flutter'
-        run: |
-          flutter pub get
-          flutter build apk --debug
-
-      - name: Upload Native APK (Root)
-        if: steps.detect.outputs.type == 'native'
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Upload Native APK (android folder)
-        if: steps.detect.outputs.type == 'native_android'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Upload Flutter APK
-        if: steps.detect.outputs.type == 'flutter'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: Jarvis-Debug-APK
+          path: work/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
